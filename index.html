@@ -1,0 +1,92 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RescueBoost — AI Fur Good prototype</title>
+<style>body{font-family:system-ui;margin:0;background:#fff7ed;color:#1f2937}main{max-width:900px;margin:auto;padding:24px}h1{color:#9a3412}.card{background:#fff;border:1px solid #fed7aa;border-radius:16px;padding:20px;margin:16px 0}label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}button{background:#ea580c;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-top:16px}.score{font-size:42px;font-weight:800;color:#9a3412}li{margin:6px 0}.tier{display:inline-block;background:#ffedd5;padding:10px 14px;border-radius:10px;margin:4px}footer{color:#6b7280;font-size:13px;margin:24px 0}</style></head>
+<body><main><h1>🐾 RescueBoost</h1><p>Turn a rescue listing into a fundraising campaign. Prototype — no payment is taken, no data leaves your browser.</p>
+<div class="card"><label>Pet name</label><input id="name" value="Milo">
+<label>Type</label><select id="type"><option value="dog">Dog</option><option value="cat">Cat</option></select>
+<label>Age (months)</label><input id="age" type="number" min="0" value="18">
+<label>Photos ready</label><input id="photos" type="number" min="0" value="2">
+<label>Health</label><select id="health"><option value="healthy">Healthy</option><option value="minor">Minor injury/illness</option><option value="serious">Serious</option></select>
+<label>Vaccinated</label><select id="vaccinated"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+<label>Dewormed</label><select id="dewormed"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+<label>Sterilised</label><select id="sterilised"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+<label>Monthly care cost (RM)</label><input id="cost" type="number" min="0" value="180">
+<label>Story</label><textarea id="story" rows="3">Friendly, shy at first, loves walks.</textarea>
+<button onclick="run()">Build campaign</button></div>
+<div class="card" id="out" hidden></div>
+<footer>Model: logistic regression for slow adoption (AdoptionSpeed ≥ 3, i.e. 90+ days or not adopted) trained on 14,993 historical PetFinder.my listings; 5-fold cross-validated AUC 0.623, accuracy 58.7% at a 50% threshold (base slow rate 49.7%). A fuller gradient-boosting model reaches AUC 0.705 but is not used in this page. The score is an association from historical data, not a cause and not a promise for any individual pet — e.g. unsterilised pets score lower mainly because they are usually young kittens/puppies; always vaccinate, deworm and sterilise on veterinary advice. No data leaves your browser.</footer></main>
+<script>
+// Real coefficients exported from analysis/train_validated.py (see model.json / MODEL.md).
+// Reference levels: cat, healthy, vaccinated=yes, dewormed=yes, sterilised=yes.
+const MODEL = {
+  intercept: 0.28583993813616965,
+  coefficients: {
+    is_dog: 0.26031146249490944,
+    log1p_age_months: 0.17918979236630703,
+    photos_capped_10: 0.008589283660779105,
+    health_minor: 0.18028760474727007,
+    health_serious: 0.9181916170298285,
+    log1p_story_len: -0.05950213717040926,
+    vaccinated_no: -0.15011210416382986,
+    vaccinated_unsure: -0.1527228686982844,
+    dewormed_no: 0.12266958290897928,
+    dewormed_unsure: 0.05927939317480734,
+    sterilised_no: -0.6059922448104453,
+    sterilised_unsure: -0.18507142521656972
+  }
+};
+function features(p){
+  return {
+    is_dog: p.type === 'dog' ? 1 : 0,
+    log1p_age_months: Math.log1p(Math.min(Math.max(p.age, 0), 255)),
+    photos_capped_10: Math.min(Math.max(p.photos, 0), 10),
+    health_minor: p.health === 'minor' ? 1 : 0,
+    health_serious: p.health === 'serious' ? 1 : 0,
+    log1p_story_len: Math.log1p(Math.min(p.story.length, 5000)),
+    vaccinated_no: p.vaccinated === 'no' ? 1 : 0,
+    vaccinated_unsure: p.vaccinated === 'unsure' ? 1 : 0,
+    dewormed_no: p.dewormed === 'no' ? 1 : 0,
+    dewormed_unsure: p.dewormed === 'unsure' ? 1 : 0,
+    sterilised_no: p.sterilised === 'no' ? 1 : 0,
+    sterilised_unsure: p.sterilised === 'unsure' ? 1 : 0
+  };
+}
+function slowRisk(p){ // returns probability 0..1
+  const f = features(p);
+  let z = MODEL.intercept;
+  for (const k in MODEL.coefficients) z += MODEL.coefficients[k] * f[k];
+  return 1 / (1 + Math.exp(-z));
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function run(){
+  const p = {
+    type: document.getElementById('type').value,
+    age: +document.getElementById('age').value || 0,
+    photos: +document.getElementById('photos').value || 0,
+    health: document.getElementById('health').value,
+    vaccinated: document.getElementById('vaccinated').value,
+    dewormed: document.getElementById('dewormed').value,
+    sterilised: document.getElementById('sterilised').value,
+    story: document.getElementById('story').value
+  };
+  const name = esc(document.getElementById('name').value || 'This pet');
+  const cost = Math.max(+document.getElementById('cost').value || 0, 0);
+  const risk = Math.round(slowRisk(p) * 100);
+  const fixes = [];
+  if (p.photos < 5) fixes.push('Add photos: face close-up with eyes visible, full body, one with a human for scale, no blur/collage.');
+  if (p.story.length < 150) fixes.push('Expand story: personality, daily routine, good with kids/other pets, toilet/leash training.');
+  if (p.vaccinated !== 'yes' || p.dewormed !== 'yes' || p.sterilised !== 'yes')
+    fixes.push('State vaccinated / dewormed / sterilised clearly and update them as care is done — missing info slows trust.');
+  fixes.push('Post a 20-second video: greeting + walk/play.');
+  const t1 = Math.round(cost * .25), t2 = Math.round(cost * .5), t3 = Math.round(cost);
+  const out = document.getElementById('out');
+  out.hidden = false;
+  out.innerHTML = `<div class="score">${risk}%</div><p><b>Slow-adoption risk</b> for ${name} — ${risk >= 60 ? 'prioritise sponsor campaign' : risk >= 45 ? 'boost listing + share kit' : 'standard listing, focus on reach'}. (Historical base rate: 50%.)</p>
+  <h3>Fix first</h3><ul>${fixes.map(f => '<li>' + f + '</li>').join('')}</ul>
+  <h3>Campaign: Sponsor ${name}</h3><p>${name} needs RM${t3}/month while waiting for a forever home. ${esc(p.story)}</p>
+  <span class="tier">RM${t1} — one week food</span><span class="tier">RM${t2} — food + basics</span><span class="tier">RM${t3} — full month sponsor</span>
+  <h3>Share post</h3><p>🐾 ${name} is still waiting. Sponsor RM${t1}–RM${t3}/month or share to help ${name} find home. Every share counts.</p>
+  <p><small>Demo only: payment simulated. In production donor pays via payment provider directly to verified rescuer/shelter; fees disclosed.</small></p>`;
+}
+if (typeof module !== 'undefined') module.exports = { MODEL, features, slowRisk };
+</script></body></html>
