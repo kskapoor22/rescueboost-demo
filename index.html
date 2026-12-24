@@ -1,11 +1,17 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RescueBoost — AI Fur Good prototype</title>
-<style>body{font-family:system-ui;margin:0;background:#fff7ed;color:#1f2937}main{max-width:900px;margin:auto;padding:24px}h1{color:#9a3412}.card{background:#fff;border:1px solid #fed7aa;border-radius:16px;padding:20px;margin:16px 0}label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}button{background:#ea580c;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-top:16px}.score{font-size:42px;font-weight:800;color:#9a3412}li{margin:6px 0}.tier{display:inline-block;background:#ffedd5;padding:10px 14px;border-radius:10px;margin:4px}footer{color:#6b7280;font-size:13px;margin:24px 0}</style></head>
+<style>body{font-family:system-ui;margin:0;background:#fff7ed;color:#1f2937}main{max-width:900px;margin:auto;padding:24px}h1{color:#9a3412}.card{background:#fff;border:1px solid #fed7aa;border-radius:16px;padding:20px;margin:16px 0}label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}button{background:#ea580c;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-top:16px}.score{font-size:42px;font-weight:800;color:#9a3412}li{margin:6px 0}.tier{display:inline-block;background:#ffedd5;padding:10px 14px;border-radius:10px;margin:4px}.grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.thumb{width:120px}.thumb img{width:120px;height:90px;object-fit:cover;border-radius:10px;border:1px solid #fed7aa}.thumb button,.doc button{padding:4px 8px;font-size:12px;margin-top:4px}.doc{display:flex;justify-content:space-between;gap:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:8px 10px;margin-top:8px}.hint{color:#6b7280;font-size:13px}footer{color:#6b7280;font-size:13px;margin:24px 0}</style></head>
 <body><main><h1>🐾 RescueBoost</h1><p>Turn a rescue listing into a fundraising campaign. Prototype — no payment is taken, no data leaves your browser.</p>
 <div class="card"><label>Pet name</label><input id="name" value="Milo">
 <label>Type</label><select id="type"><option value="dog">Dog</option><option value="cat">Cat</option></select>
 <label>Age (months)</label><input id="age" type="number" min="0" value="18">
-<label>Photos ready</label><input id="photos" type="number" min="0" value="2">
+<label>Pet photos</label><input id="photoFiles" type="file" accept="image/*" multiple>
+<p class="hint">Add face close-up, full body, and one with a human for scale. Photos stay in your browser — nothing is uploaded.</p>
+<div id="photoPreview" class="grid"></div>
+<label>Photos ready (auto-counted from uploads, editable)</label><input id="photos" type="number" min="0" value="0">
+<label>Immunization / vaccination documents</label><input id="docFiles" type="file" accept=".pdf,image/*" multiple>
+<p class="hint">Vaccination card, vet records (PDF or photo). Documents stay in your browser — nothing is uploaded.</p>
+<div id="docList"></div>
 <label>Health</label><select id="health"><option value="healthy">Healthy</option><option value="minor">Minor injury/illness</option><option value="serious">Serious</option></select>
 <label>Vaccinated</label><select id="vaccinated"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
 <label>Dewormed</label><select id="dewormed"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
@@ -58,6 +64,27 @@ function slowRisk(p){ // returns probability 0..1
   return 1 / (1 + Math.exp(-z));
 }
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+let photoItems=[], docItems=[];
+function fmtSize(n){return n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toFixed(1)+' MB';}
+function renderPhotos(){
+  document.getElementById('photos').value=photoItems.length;
+  document.getElementById('photoPreview').innerHTML=photoItems.map((it,i)=>
+    `<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"><div><small>${esc(it.name)}</small></div><button type="button" onclick="removePhoto(${i})">Remove</button></div>`).join('');
+}
+function removePhoto(i){URL.revokeObjectURL(photoItems[i].url);photoItems.splice(i,1);renderPhotos();}
+function renderDocs(){
+  document.getElementById('docList').innerHTML=docItems.map((it,i)=>
+    `<div class="doc"><span>📄 <a href="${it.url}" target="_blank" rel="noopener">${esc(it.name)}</a> <small>(${esc(it.type||'file')}, ${fmtSize(it.size)})</small></span><button type="button" onclick="removeDoc(${i})">Remove</button></div>`).join('');
+}
+function removeDoc(i){URL.revokeObjectURL(docItems[i].url);docItems.splice(i,1);renderDocs();}
+document.getElementById('photoFiles').addEventListener('change',e=>{
+  for(const f of e.target.files){ if(f.type.startsWith('image/')) photoItems.push({name:f.name,url:URL.createObjectURL(f)}); }
+  e.target.value=''; renderPhotos();
+});
+document.getElementById('docFiles').addEventListener('change',e=>{
+  for(const f of e.target.files){ docItems.push({name:f.name,type:f.type,size:f.size,url:URL.createObjectURL(f)}); }
+  e.target.value=''; renderDocs();
+});
 function run(){
   const p = {
     type: document.getElementById('type').value,
@@ -77,6 +104,7 @@ function run(){
   if (p.story.length < 150) fixes.push('Expand story: personality, daily routine, good with kids/other pets, toilet/leash training.');
   if (p.vaccinated !== 'yes' || p.dewormed !== 'yes' || p.sterilised !== 'yes')
     fixes.push('State vaccinated / dewormed / sterilised clearly and update them as care is done — missing info slows trust.');
+  if (!docItems.length) fixes.push('Add immunization documents: vaccination card / vet record (PDF or photo).');
   fixes.push('Post a 20-second video: greeting + walk/play.');
   const t1 = Math.round(cost * .25), t2 = Math.round(cost * .5), t3 = Math.round(cost);
   const out = document.getElementById('out');
@@ -85,6 +113,8 @@ function run(){
   <h3>Fix first</h3><ul>${fixes.map(f => '<li>' + f + '</li>').join('')}</ul>
   <h3>Campaign: Sponsor ${name}</h3><p>${name} needs RM${t3}/month while waiting for a forever home. ${esc(p.story)}</p>
   <span class="tier">RM${t1} — one week food</span><span class="tier">RM${t2} — food + basics</span><span class="tier">RM${t3} — full month sponsor</span>
+  ${photoItems.length?`<h3>Photos (${photoItems.length})</h3><div class="grid">${photoItems.map(it=>`<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"></div>`).join('')}</div>`:''}
+  <h3>Immunization documents</h3>${docItems.length?`<ul>${docItems.map(it=>`<li>📄 ${esc(it.name)} (${fmtSize(it.size)})</li>`).join('')}</ul>`:'<p>No immunization documents added yet — add vaccination card / vet record to build adopter trust.</p>'}
   <h3>Share post</h3><p>🐾 ${name} is still waiting. Sponsor RM${t1}–RM${t3}/month or share to help ${name} find home. Every share counts.</p>
   <p><small>Demo only: payment simulated. In production donor pays via payment provider directly to verified rescuer/shelter; fees disclosed.</small></p>`;
 }
