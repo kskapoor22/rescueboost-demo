@@ -1,26 +1,112 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RescueBoost — AI Fur Good prototype</title>
-<style>body{font-family:system-ui;margin:0;background:#fff7ed;color:#1f2937}main{max-width:900px;margin:auto;padding:24px}h1{color:#9a3412}.card{background:#fff;border:1px solid #fed7aa;border-radius:16px;padding:20px;margin:16px 0}label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}button{background:#ea580c;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-top:16px}.score{font-size:42px;font-weight:800;color:#9a3412}li{margin:6px 0}.tier{display:inline-block;background:#ffedd5;padding:10px 14px;border-radius:10px;margin:4px}.grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.thumb{width:120px}.thumb img{width:120px;height:90px;object-fit:cover;border-radius:10px;border:1px solid #fed7aa}.thumb button,.doc button{padding:4px 8px;font-size:12px;margin-top:4px}.doc{display:flex;justify-content:space-between;gap:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:8px 10px;margin-top:8px}.hint{color:#6b7280;font-size:13px}footer{color:#6b7280;font-size:13px;margin:24px 0}</style></head>
-<body><main><h1>🐾 RescueBoost</h1><p>Turn a rescue listing into a fundraising campaign. Prototype — no payment is taken, no data leaves your browser.</p>
-<div class="card"><label>Pet name</label><input id="name" value="Milo">
-<label>Type</label><select id="type"><option value="dog">Dog</option><option value="cat">Cat</option></select>
-<label>Age (months)</label><input id="age" type="number" min="0" value="18">
-<label>Pet photos</label><input id="photoFiles" type="file" accept="image/*" multiple>
-<p class="hint">Add face close-up, full body, and one with a human for scale. Photos stay in your browser — nothing is uploaded.</p>
-<div id="photoPreview" class="grid"></div>
-<label>Photos ready (auto-counted from uploads, editable)</label><input id="photos" type="number" min="0" value="0">
-<label>Immunization / vaccination documents</label><input id="docFiles" type="file" accept=".pdf,image/*" multiple>
-<p class="hint">Vaccination card, vet records (PDF or photo). Documents stay in your browser — nothing is uploaded.</p>
-<div id="docList"></div>
-<label>Health</label><select id="health"><option value="healthy">Healthy</option><option value="minor">Minor injury/illness</option><option value="serious">Serious</option></select>
-<label>Vaccinated</label><select id="vaccinated"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
-<label>Dewormed</label><select id="dewormed"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
-<label>Sterilised</label><select id="sterilised"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
-<label>Monthly care cost (RM)</label><input id="cost" type="number" min="0" value="180">
-<label>Story</label><textarea id="story" rows="3">Friendly, shy at first, loves walks.</textarea>
-<button onclick="run()">Build campaign</button></div>
-<div class="card" id="out" hidden></div>
-<footer>Model: logistic regression for slow adoption (AdoptionSpeed ≥ 3, i.e. 90+ days or not adopted) trained on 14,993 historical PetFinder.my listings; 5-fold cross-validated AUC 0.623, accuracy 58.7% at a 50% threshold (base slow rate 49.7%). A fuller gradient-boosting model reaches AUC 0.705 but is not used in this page. The score is an association from historical data, not a cause and not a promise for any individual pet — e.g. unsterilised pets score lower mainly because they are usually young kittens/puppies; always vaccinate, deworm and sterilise on veterinary advice. No data leaves your browser.</footer></main>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RescueBoost — shelter fundraising for every pet</title>
+<meta name="description" content="RescueBoost: multi-pet shelter dashboard. Slow-adoption risk score, listing fixes, sponsor campaigns and share kits for every pet. Demo — no payment taken.">
+<style>
+:root{--ink:#1f2937;--brand:#9a3412;--accent:#ea580c;--bg:#fff7ed;--line:#fed7aa;--muted:#6b7280}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:auto;padding:24px}h1{color:var(--brand);margin:0 0 4px}h2{color:var(--brand)}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}
+label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;font:inherit}
+button{background:var(--accent);color:#fff;border:0;padding:10px 18px;border-radius:10px;font-size:15px;cursor:pointer;margin:8px 8px 0 0}
+button.secondary{background:#fff;color:var(--brand);border:1px solid var(--accent)}button.small{padding:5px 10px;font-size:13px}
+button:disabled{opacity:.5;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:14px}
+.pet{border:1px solid var(--line);border-radius:14px;padding:14px;background:#fffdf9}
+.pet h3{margin:4px 0}.pet img.cover{width:100%;height:140px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.avatar{height:140px;border-radius:10px;background:#ffedd5;display:flex;align-items:center;justify-content:center;font-size:56px;border:1px solid var(--line)}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;margin:2px 4px 2px 0}
+.b-high{background:#fee2e2;color:#991b1b}.b-med{background:#fef3c7;color:#92400e}.b-low{background:#dcfce7;color:#166534}
+.b-status{background:#ffedd5;color:var(--brand)}
+.bar{height:10px;background:#fde68a;border-radius:999px;overflow:hidden;margin:6px 0}.bar>i{display:block;height:100%;background:var(--accent)}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:10px}@media(max-width:760px){.filters{grid-template-columns:1fr 1fr}}
+.score{font-size:42px;font-weight:800;color:var(--brand)}li{margin:6px 0}
+.tier{display:inline-block;background:#ffedd5;padding:10px 14px;border-radius:10px;margin:4px;border:1px solid var(--line)}
+.tier button{margin:6px 0 0;padding:6px 12px;font-size:13px}
+.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.thumb{width:120px}.thumb img{width:120px;height:90px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.doc{display:flex;justify-content:space-between;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px}
+.hint{color:var(--muted);font-size:13px}.share a{display:inline-block;margin:8px 8px 0 0;padding:10px 16px;border-radius:10px;color:#fff;text-decoration:none;font-weight:600;font-size:15px}
+.share .wa{background:#25d366}.share .fb{background:#1877f2}.share .x{background:#000}
+.notice{background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:14px;margin-top:14px}
+.secure{background:#f0fdf4;border:1px solid #86efac;border-radius:12px;padding:14px;margin-top:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:760px){.two{grid-template-columns:1fr}}
+footer{color:var(--muted);font-size:13px;margin:24px 0}.hidden{display:none}
+</style></head>
+<body><main>
+<h1>🐾 RescueBoost</h1>
+<p>Shelter dashboard: every pet gets a slow-adoption risk score, a listing-fix checklist, a sponsor campaign and a share kit — so donations and forever families find the pets who wait longest. <b>Demo: no payment is taken and no data leaves your browser.</b></p>
+
+<!-- ============ PET LIST ============ -->
+<section class="card" id="listView" aria-label="Pet list">
+  <h2>Our pets</h2>
+  <div class="filters">
+    <div><label for="q">Search name, story or shelter</label><input id="q" type="search" placeholder="e.g. Milo, shy, Happy Paws"></div>
+    <div><label for="fType">Type</label><select id="fType"><option value="">All</option><option value="dog">Dogs</option><option value="cat">Cats</option></select></div>
+    <div><label for="fRisk">Risk</label><select id="fRisk"><option value="">All</option><option value="high">High (60%+)</option><option value="med">Medium (45–59%)</option><option value="low">Low (&lt;45%)</option></select></div>
+    <div><label for="fStatus">Status</label><select id="fStatus"><option value="">All</option><option value="available">Available</option><option value="sponsored">Sponsored</option><option value="adopted">Adopted</option></select></div>
+    <div><label for="sort">Sort by</label><select id="sort"><option value="risk">Highest risk first</option><option value="cost">Monthly cost</option><option value="name">Name A–Z</option><option value="age">Oldest first</option></select></div>
+  </div>
+  <p class="hint" id="countLine" role="status"></p>
+  <div class="grid" id="petGrid"></div>
+  <div id="pager"></div>
+  <p class="hint">Demo data below is 12 sample pets held in your browser. A shelter with 10,000+ pets uses the same screens backed by a database — see “Built to scale to 10,000+ pets” at the bottom.</p>
+</section>
+
+<!-- ============ CAMPAIGN VIEW ============ -->
+<section class="card hidden" id="campaignView" aria-label="Pet campaign"></section>
+
+<!-- ============ ADD PET ============ -->
+<section class="card" aria-label="Add a pet">
+  <h2>Add a pet</h2>
+  <div class="two">
+    <div>
+      <label for="name">Pet name</label><input id="name" value="Milo">
+      <label for="shelter">Shelter / rescuer</label><input id="shelter" value="Happy Paws Shelter">
+      <label for="type">Type</label><select id="type"><option value="dog">Dog</option><option value="cat">Cat</option></select>
+      <label for="age">Age (months)</label><input id="age" type="number" min="0" value="18">
+      <label for="cost">Monthly care cost (RM)</label><input id="cost" type="number" min="0" value="180">
+      <label for="story">Story</label><textarea id="story" rows="3">Friendly, shy at first, loves walks.</textarea>
+    </div>
+    <div>
+      <label for="health">Health</label><select id="health"><option value="healthy">Healthy</option><option value="minor">Minor injury/illness</option><option value="serious">Serious</option></select>
+      <label for="vaccinated">Vaccinated</label><select id="vaccinated"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+      <label for="dewormed">Dewormed</label><select id="dewormed"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+      <label for="sterilised">Sterilised</label><select id="sterilised"><option value="yes">Yes</option><option value="no" selected>No</option><option value="unsure">Not sure</option></select>
+      <label for="photoFiles">Pet photos</label><input id="photoFiles" type="file" accept="image/*" multiple>
+      <p class="hint">Face close-up, full body, one with a human for scale. Photos stay in your browser — nothing is uploaded in this demo.</p>
+      <div id="photoPreview" class="thumbs"></div>
+      <label for="docFiles">Immunization / vaccination documents</label><input id="docFiles" type="file" accept=".pdf,image/*" multiple>
+      <p class="hint">Vaccination card, vet records (PDF or photo). Documents stay in your browser — nothing is uploaded in this demo.</p>
+      <div id="docList"></div>
+    </div>
+  </div>
+  <button onclick="addPet()">Add pet &amp; build campaign</button>
+  <p class="hint" id="addMsg" role="status"></p>
+</section>
+
+<!-- ============ SCALE + SECURITY ============ -->
+<section class="card" aria-label="Scale and payment security">
+  <h2>Built to scale to 10,000+ pets</h2>
+  <ul>
+    <li><b>This demo</b> keeps sample pets in browser memory and renders one page of cards at a time (12 per page) — the browser never draws 10,000 cards at once.</li>
+    <li><b>Production:</b> pets live in a database (one row per pet, indexed by shelter, type, status and risk score). Search/filter/sort runs server-side and returns one page at a time (cursor pagination), so a 10,000-pet shelter loads as fast as a 10-pet one.</li>
+    <li>Photos and immunization documents go to object storage served via CDN with resized thumbnails; the database stores only links and metadata. Document access is permission-checked (shelter staff + the adopting family), never public by default.</li>
+    <li>Risk scoring is 12 arithmetic coefficients — it runs in the browser or on a tiny server function for a few sen per 1,000 pets; no paid AI API is needed.</li>
+    <li>Each pet gets a stable public campaign URL (<code>/pets/&lt;id&gt;</code>) for sharing; donation totals and adoption inquiries are stored per pet, with an audit log of every change.</li>
+  </ul>
+  <div class="secure">
+    <h3>🔒 Payment security — provider-only, by design</h3>
+    <ul>
+      <li><b>Card details never touch RescueBoost.</b> Donors pay on the payment provider's hosted checkout (e.g. Stripe, PayPal, or a local e-wallet). This page contains <b>no card fields, no secrets and no backend</b> — there is nothing here to steal.</li>
+      <li>The provider is PCI DSS compliant and handles fraud screening (3-D Secure), refunds and chargebacks. Money settles to the <b>verified shelter/rescuer account</b>; any platform fee is disclosed before payment.</li>
+      <li>Production adds: HTTPS everywhere, provider webhook signature verification before marking a donation paid, idempotency keys so a double-tap never double-charges, staff logins with two-factor authentication and role-based access, rate limiting, and an immutable audit log.</li>
+      <li>Demo donations below are simulated — clicking “Sponsor” shows exactly where the provider checkout would open. No real money moves.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>Model: logistic regression for slow adoption (AdoptionSpeed ≥ 3, i.e. 90+ days or not adopted) trained on 14,993 historical PetFinder.my listings; 5-fold cross-validated AUC 0.623, accuracy 58.7% at a 50% threshold (base slow rate 49.7%). A fuller gradient-boosting model reaches AUC 0.705 but is not used in this page. The score is an association from historical data, not a cause and not a promise for any individual pet — e.g. unsterilised pets score lower mainly because they are usually young kittens/puppies; always vaccinate, deworm and sterilise on veterinary advice. Sample pets are fictional demo data. No data leaves your browser.</footer>
+</main>
 <script>
 // Real coefficients exported from analysis/train_validated.py (see model.json / MODEL.md).
 // Reference levels: cat, healthy, vaccinated=yes, dewormed=yes, sterilised=yes.
@@ -64,59 +150,201 @@ function slowRisk(p){ // returns probability 0..1
   return 1 / (1 + Math.exp(-z));
 }
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-let photoItems=[], docItems=[];
 function fmtSize(n){return n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toFixed(1)+' MB';}
-function renderPhotos(){
-  document.getElementById('photos').value=photoItems.length;
-  document.getElementById('photoPreview').innerHTML=photoItems.map((it,i)=>
-    `<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"><div><small>${esc(it.name)}</small></div><button type="button" onclick="removePhoto(${i})">Remove</button></div>`).join('');
+function riskPct(p){ return Math.round(slowRisk(p) * 100); }
+function riskBand(p){ const r = riskPct(p); return r >= 60 ? 'high' : r >= 45 ? 'med' : 'low'; }
+
+// ---- Demo data: 12 fictional sample pets (production: database rows, paginated) ----
+let nextId = 13;
+const pets = [
+  {id:1,name:'Milo',shelter:'Happy Paws Shelter',type:'dog',age:18,photos:2,health:'healthy',vaccinated:'no',dewormed:'no',sterilised:'no',cost:180,status:'available',raised:65,story:'Friendly, shy at first, loves walks.',photoItems:[],docItems:[]},
+  {id:2,name:'Luna',shelter:'Happy Paws Shelter',type:'cat',age:8,photos:6,health:'healthy',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:120,status:'available',raised:40,story:'Gentle lap cat. Litter trained, good with children and other cats, loves sunny windows and quiet evenings at home.',photoItems:[],docItems:[]},
+  {id:3,name:'Rocky',shelter:'Second Chance Rescue',type:'dog',age:60,photos:3,health:'minor',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:220,status:'available',raised:90,story:'Senior boy with a grey muzzle and a huge heart. Slow walks, long naps, loyal to the end.',photoItems:[],docItems:[]},
+  {id:4,name:'Mochi',shelter:'Second Chance Rescue',type:'cat',age:3,photos:8,health:'healthy',vaccinated:'yes',dewormed:'yes',sterilised:'no',cost:100,status:'sponsored',raised:100,story:'Playful kitten, first to greet visitors. Eating well, litter trained, ready for a family with time to play every day.',photoItems:[],docItems:[]},
+  {id:5,name:'Bella',shelter:'Happy Paws Shelter',type:'dog',age:36,photos:4,health:'serious',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:350,status:'available',raised:140,story:'Recovering from leg surgery. Needs follow-up vet visits and a calm home. Sweet, patient, house trained.',photoItems:[],docItems:[]},
+  {id:6,name:'Kiki',shelter:'Kampung Cat Haven',type:'cat',age:24,photos:1,health:'healthy',vaccinated:'unsure',dewormed:'unsure',sterilised:'unsure',cost:110,status:'available',raised:0,story:'Quiet independent cat.',photoItems:[],docItems:[]},
+  {id:7,name:'Max',shelter:'Second Chance Rescue',type:'dog',age:12,photos:7,health:'healthy',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:190,status:'available',raised:55,story:'Energetic young dog, leash trained, loves fetch and car rides. Best with an active family and a fenced yard to run in.',photoItems:[],docItems:[]},
+  {id:8,name:'Snowy',shelter:'Kampung Cat Haven',type:'cat',age:48,photos:5,health:'minor',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:140,status:'available',raised:30,story:'Calm older cat with a soft white coat. Enjoys gentle brushing and sleeping near her people.',photoItems:[],docItems:[]},
+  {id:9,name:'Coco',shelter:'Happy Paws Shelter',type:'dog',age:6,photos:9,health:'healthy',vaccinated:'yes',dewormed:'yes',sterilised:'no',cost:160,status:'adopted',raised:160,story:'Cheerful puppy who found her forever home. Thank you to everyone who sponsored and shared her campaign!',photoItems:[],docItems:[]},
+  {id:10,name:'Tiger',shelter:'Kampung Cat Haven',type:'cat',age:30,photos:2,health:'healthy',vaccinated:'no',dewormed:'no',sterilised:'no',cost:115,status:'available',raised:10,story:'Handsome tabby, a little shy with strangers but affectionate once he trusts you.',photoItems:[],docItems:[]},
+  {id:11,name:'Daisy',shelter:'Second Chance Rescue',type:'dog',age:84,photos:4,health:'minor',vaccinated:'yes',dewormed:'yes',sterilised:'yes',cost:240,status:'available',raised:75,story:'Gentle senior lady. Arthritis managed with medication. She asks only for a soft bed and kind hands.',photoItems:[],docItems:[]},
+  {id:12,name:'Pip',shelter:'Happy Paws Shelter',type:'cat',age:2,photos:5,health:'healthy',vaccinated:'no',dewormed:'yes',sterilised:'no',cost:95,status:'sponsored',raised:95,story:'Tiny kitten rescued from a drain. Bottle-fed, now eating on his own and full of mischief.',photoItems:[],docItems:[]}
+];
+const PAGE_SIZE = 12; // one page rendered at a time; production paginates server-side
+let page = 1, currentId = null;
+
+function filtered(){
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const t = document.getElementById('fType').value, r = document.getElementById('fRisk').value,
+        s = document.getElementById('fStatus').value, sort = document.getElementById('sort').value;
+  let list = pets.filter(p =>
+    (!q || (p.name + ' ' + p.story + ' ' + p.shelter).toLowerCase().includes(q)) &&
+    (!t || p.type === t) && (!r || riskBand(p) === r) && (!s || p.status === s));
+  const by = {risk:(a,b)=>riskPct(b)-riskPct(a), cost:(a,b)=>b.cost-a.cost,
+              name:(a,b)=>a.name.localeCompare(b.name), age:(a,b)=>b.age-a.age};
+  return list.sort(by[sort] || by.risk);
 }
-function removePhoto(i){URL.revokeObjectURL(photoItems[i].url);photoItems.splice(i,1);renderPhotos();}
-function renderDocs(){
-  document.getElementById('docList').innerHTML=docItems.map((it,i)=>
-    `<div class="doc"><span>📄 <a href="${it.url}" target="_blank" rel="noopener">${esc(it.name)}</a> <small>(${esc(it.type||'file')}, ${fmtSize(it.size)})</small></span><button type="button" onclick="removeDoc(${i})">Remove</button></div>`).join('');
+function progress(p){ return p.cost > 0 ? Math.min(100, Math.round(p.raised / p.cost * 100)) : 0; }
+function renderList(){
+  const list = filtered();
+  const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  if (page > pages) page = pages;
+  const shown = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  document.getElementById('countLine').textContent =
+    `Showing ${shown.length} of ${list.length} matching pets (${pets.length} in demo data) — page ${page} of ${pages}.`;
+  document.getElementById('petGrid').innerHTML = shown.length ? shown.map(p => {
+    const r = riskPct(p), band = riskBand(p);
+    const cover = p.photoItems.length
+      ? `<img class="cover" src="${p.photoItems[0].url}" alt="Photo of ${esc(p.name)}">`
+      : `<div class="avatar" aria-hidden="true">${p.type === 'dog' ? '🐶' : '🐱'}</div>`;
+    return `<article class="pet">${cover}
+      <h3>${esc(p.name)} <span class="badge b-${band}">${r}% slow-adoption risk</span></h3>
+      <span class="badge b-status">${esc(p.status)}</span><span class="badge b-status">${p.type === 'dog' ? 'Dog' : 'Cat'} · ${p.age} mo</span>
+      <p class="hint">${esc(p.shelter)} · RM${p.cost}/month care</p>
+      <div class="bar" role="progressbar" aria-valuenow="${progress(p)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${progress(p)}%"></i></div>
+      <p class="hint">RM${p.raised} of RM${p.cost} sponsored this month (${progress(p)}%)</p>
+      <button class="small" onclick="openPet(${p.id})">View campaign</button></article>`;
+  }).join('') : '<p>No pets match — try clearing search or filters.</p>';
+  document.getElementById('pager').innerHTML = pages > 1
+    ? `<button class="secondary small" ${page<=1?'disabled':''} onclick="goPage(${page-1})">← Previous</button>
+       <button class="secondary small" ${page>=pages?'disabled':''} onclick="goPage(${page+1})">Next →</button>` : '';
 }
-function removeDoc(i){URL.revokeObjectURL(docItems[i].url);docItems.splice(i,1);renderDocs();}
-document.getElementById('photoFiles').addEventListener('change',e=>{
-  for(const f of e.target.files){ if(f.type.startsWith('image/')) photoItems.push({name:f.name,url:URL.createObjectURL(f)}); }
-  e.target.value=''; renderPhotos();
+function goPage(n){ page = n; renderList(); }
+['q','fType','fRisk','fStatus','sort'].forEach(id =>
+  document.getElementById(id).addEventListener('input', () => { page = 1; renderList(); }));
+
+// ---- Add-pet uploads (held in browser memory only) ----
+let newPhotos = [], newDocs = [];
+function renderNewUploads(){
+  document.getElementById('photoPreview').innerHTML = newPhotos.map((it,i) =>
+    `<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"><div><small>${esc(it.name)}</small></div><button type="button" class="small secondary" onclick="removeNewPhoto(${i})">Remove</button></div>`).join('');
+  document.getElementById('docList').innerHTML = newDocs.map((it,i) =>
+    `<div class="doc"><span>📄 <a href="${it.url}" target="_blank" rel="noopener">${esc(it.name)}</a> <small>(${esc(it.type||'file')}, ${fmtSize(it.size)})</small></span><button type="button" class="small secondary" onclick="removeNewDoc(${i})">Remove</button></div>`).join('');
+}
+function removeNewPhoto(i){ URL.revokeObjectURL(newPhotos[i].url); newPhotos.splice(i,1); renderNewUploads(); }
+function removeNewDoc(i){ URL.revokeObjectURL(newDocs[i].url); newDocs.splice(i,1); renderNewUploads(); }
+document.getElementById('photoFiles').addEventListener('change', e => {
+  for (const f of e.target.files) if (f.type.startsWith('image/')) newPhotos.push({name:f.name, url:URL.createObjectURL(f)});
+  e.target.value = ''; renderNewUploads();
 });
-document.getElementById('docFiles').addEventListener('change',e=>{
-  for(const f of e.target.files){ docItems.push({name:f.name,type:f.type,size:f.size,url:URL.createObjectURL(f)}); }
-  e.target.value=''; renderDocs();
+document.getElementById('docFiles').addEventListener('change', e => {
+  for (const f of e.target.files) newDocs.push({name:f.name, type:f.type, size:f.size, url:URL.createObjectURL(f)});
+  e.target.value = ''; renderNewUploads();
 });
-function run(){
-  const p = {
-    type: document.getElementById('type').value,
-    age: +document.getElementById('age').value || 0,
-    photos: +document.getElementById('photos').value || 0,
-    health: document.getElementById('health').value,
-    vaccinated: document.getElementById('vaccinated').value,
-    dewormed: document.getElementById('dewormed').value,
-    sterilised: document.getElementById('sterilised').value,
-    story: document.getElementById('story').value
-  };
-  const name = esc(document.getElementById('name').value || 'This pet');
-  const cost = Math.max(+document.getElementById('cost').value || 0, 0);
-  const risk = Math.round(slowRisk(p) * 100);
+function addPet(){
+  const v = id => document.getElementById(id).value;
+  const p = { id: nextId++, name: v('name').trim() || 'Unnamed pet', shelter: v('shelter').trim() || 'Independent rescuer',
+    type: v('type'), age: Math.max(+v('age') || 0, 0), photos: newPhotos.length, health: v('health'),
+    vaccinated: v('vaccinated'), dewormed: v('dewormed'), sterilised: v('sterilised'),
+    cost: Math.max(+v('cost') || 0, 0), status: 'available', raised: 0, story: v('story'),
+    photoItems: newPhotos, docItems: newDocs };
+  pets.unshift(p); newPhotos = []; newDocs = []; renderNewUploads();
+  document.getElementById('addMsg').textContent = `${p.name} added — ${riskPct(p)}% slow-adoption risk. Campaign below.`;
+  page = 1; renderList(); openPet(p.id);
+}
+
+// ---- Per-pet campaign view ----
+function shareText(p){
+  const t1 = Math.round(p.cost * .25), t3 = Math.round(p.cost);
+  return `🐾 ${p.name} is still waiting at ${p.shelter}. Sponsor RM${t1}–RM${t3}/month or share to help ${p.name} find a forever home. Every share counts.`;
+}
+function petUrl(p){ return location.href.split('#')[0] + '#pet-' + p.id; }
+function fixesFor(p){
   const fixes = [];
   if (p.photos < 5) fixes.push('Add photos: face close-up with eyes visible, full body, one with a human for scale, no blur/collage.');
   if (p.story.length < 150) fixes.push('Expand story: personality, daily routine, good with kids/other pets, toilet/leash training.');
   if (p.vaccinated !== 'yes' || p.dewormed !== 'yes' || p.sterilised !== 'yes')
     fixes.push('State vaccinated / dewormed / sterilised clearly and update them as care is done — missing info slows trust.');
-  if (!docItems.length) fixes.push('Add immunization documents: vaccination card / vet record (PDF or photo).');
+  if (!p.docItems.length) fixes.push('Add immunization documents: vaccination card / vet record (PDF or photo).');
   fixes.push('Post a 20-second video: greeting + walk/play.');
-  const t1 = Math.round(cost * .25), t2 = Math.round(cost * .5), t3 = Math.round(cost);
-  const out = document.getElementById('out');
-  out.hidden = false;
-  out.innerHTML = `<div class="score">${risk}%</div><p><b>Slow-adoption risk</b> for ${name} — ${risk >= 60 ? 'prioritise sponsor campaign' : risk >= 45 ? 'boost listing + share kit' : 'standard listing, focus on reach'}. (Historical base rate: 50%.)</p>
-  <h3>Fix first</h3><ul>${fixes.map(f => '<li>' + f + '</li>').join('')}</ul>
-  <h3>Campaign: Sponsor ${name}</h3><p>${name} needs RM${t3}/month while waiting for a forever home. ${esc(p.story)}</p>
-  <span class="tier">RM${t1} — one week food</span><span class="tier">RM${t2} — food + basics</span><span class="tier">RM${t3} — full month sponsor</span>
-  ${photoItems.length?`<h3>Photos (${photoItems.length})</h3><div class="grid">${photoItems.map(it=>`<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"></div>`).join('')}</div>`:''}
-  <h3>Immunization documents</h3>${docItems.length?`<ul>${docItems.map(it=>`<li>📄 ${esc(it.name)} (${fmtSize(it.size)})</li>`).join('')}</ul>`:'<p>No immunization documents added yet — add vaccination card / vet record to build adopter trust.</p>'}
-  <h3>Share post</h3><p>🐾 ${name} is still waiting. Sponsor RM${t1}–RM${t3}/month or share to help ${name} find home. Every share counts.</p>
-  <p><small>Demo only: payment simulated. In production donor pays via payment provider directly to verified rescuer/shelter; fees disclosed.</small></p>`;
+  return fixes;
 }
-if (typeof module !== 'undefined') module.exports = { MODEL, features, slowRisk };
+function openPet(id){
+  const p = pets.find(x => x.id === id); if (!p) return;
+  currentId = id;
+  const r = riskPct(p), name = esc(p.name);
+  const t1 = Math.round(p.cost * .25), t2 = Math.round(p.cost * .5), t3 = Math.round(p.cost);
+  const url = petUrl(p), text = shareText(p);
+  const enc = encodeURIComponent;
+  const view = document.getElementById('campaignView');
+  view.classList.remove('hidden');
+  view.innerHTML = `
+    <button class="secondary small" onclick="closePet()">← All pets</button>
+    <h2>Sponsor ${name}</h2>
+    <p><span class="badge b-status">${esc(p.status)}</span> <span class="badge b-status">${p.type === 'dog' ? 'Dog' : 'Cat'} · ${p.age} months</span>
+       <span class="badge b-status">${esc(p.shelter)}</span></p>
+    <div class="score">${r}%</div>
+    <p><b>Slow-adoption risk</b> for ${name} — ${r >= 60 ? 'prioritise sponsor campaign' : r >= 45 ? 'boost listing + share kit' : 'standard listing, focus on reach'}. (Historical base rate: 50%.)</p>
+    <p>${esc(p.story)}</p>
+    <p><b>Health:</b> ${esc(p.health)} · <b>Vaccinated:</b> ${esc(p.vaccinated)} · <b>Dewormed:</b> ${esc(p.dewormed)} · <b>Sterilised:</b> ${esc(p.sterilised)}</p>
+    ${p.photoItems.length ? `<h3>Photos (${p.photoItems.length})</h3><div class="thumbs">${p.photoItems.map(it => `<div class="thumb"><img src="${it.url}" alt="${esc(it.name)}"></div>`).join('')}</div>`
+      : '<p class="hint">No photos uploaded yet for this pet — add them when creating the listing (demo photos stay in your browser).</p>'}
+    <h3>Immunization documents</h3>
+    ${p.docItems.length ? `<ul>${p.docItems.map(it => `<li>📄 <a href="${it.url}" target="_blank" rel="noopener">${esc(it.name)}</a> (${fmtSize(it.size)})</li>`).join('')}</ul>`
+      : '<p>No immunization documents added yet — add vaccination card / vet record to build adopter trust. In production these are permission-checked, not public.</p>'}
+    <h3>Fix first</h3><ul>${fixesFor(p).map(f => '<li>' + f + '</li>').join('')}</ul>
+    <h3>Sponsor ${name} — RM${t3}/month while waiting for a forever home</h3>
+    <div class="bar" role="progressbar" aria-valuenow="${progress(p)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${progress(p)}%"></i></div>
+    <p class="hint">RM${p.raised} of RM${p.cost} sponsored this month (${progress(p)}%)</p>
+    <span class="tier">RM${t1} — one week food<br><button onclick="sponsor(${p.id},${t1})">Sponsor RM${t1}</button></span>
+    <span class="tier">RM${t2} — food + basics<br><button onclick="sponsor(${p.id},${t2})">Sponsor RM${t2}</button></span>
+    <span class="tier">RM${t3} — full month sponsor<br><button onclick="sponsor(${p.id},${t3})">Sponsor RM${t3}</button></span>
+    <div id="payNotice"></div>
+    <h3>Share to boost ${name}</h3>
+    <p>${esc(text)}</p>
+    <div class="share">
+      <a class="wa" target="_blank" rel="noopener" href="https://wa.me/?text=${enc(text + ' ' + url)}">WhatsApp</a>
+      <a class="fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${enc(url)}&quote=${enc(text)}">Facebook</a>
+      <a class="x" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=${enc(text)}&url=${enc(url)}">X</a>
+      <button class="secondary" onclick="copyText('${enc(url)}','Link copied — paste it anywhere.')">Copy link</button>
+      <button class="secondary" onclick="copyText('${enc(text + ' ' + url)}','Caption copied — paste it into Instagram with ${name}\\'s photo.')">Copy Instagram caption</button>
+    </div>
+    <p class="hint">Instagram has no web share button, so RescueBoost copies a ready caption — paste it with the pet's photo in the Instagram app.</p>
+    <p class="hint" id="copyMsg" role="status"></p>
+    <h3>Adopt ${name}</h3>
+    <label for="inqName">Your name</label><input id="inqName" autocomplete="name">
+    <label for="inqContact">Phone or email</label><input id="inqContact" autocomplete="email">
+    <label for="inqMsg">Message to ${esc(p.shelter)}</label><textarea id="inqMsg" rows="2">I would like to meet ${name}.</textarea>
+    <button onclick="inquire(${p.id})">Send adoption inquiry</button>
+    <p class="hint" id="inqOut" role="status"></p>`;
+  view.scrollIntoView({behavior:'smooth'});
+  try { history.replaceState(null, '', '#pet-' + id); } catch(e) {}
+}
+function closePet(){
+  currentId = null;
+  document.getElementById('campaignView').classList.add('hidden');
+  try { history.replaceState(null, '', location.pathname); } catch(e) {}
+  document.getElementById('listView').scrollIntoView({behavior:'smooth'});
+}
+function sponsor(id, amount){
+  const p = pets.find(x => x.id === id);
+  document.getElementById('payNotice').innerHTML = `<div class="notice"><b>Demo checkout — no payment taken.</b>
+    In production this button opens the payment provider's hosted checkout for <b>RM${amount}</b> to ${esc(p.name)}'s verified shelter account (${esc(p.shelter)}).
+    Card details are entered only on the provider's page — never on RescueBoost — and the donation is marked paid only after the provider's signed webhook confirms it.</div>`;
+}
+function inquire(id){
+  const p = pets.find(x => x.id === id);
+  const who = document.getElementById('inqName').value.trim();
+  document.getElementById('inqOut').textContent = who
+    ? `Thanks ${who} — demo only, nothing was sent. In production ${p.shelter} receives your inquiry about ${p.name} and replies to arrange a meeting.`
+    : 'Please add your name so the shelter knows who is asking.';
+}
+function copyText(encoded, msg){
+  const text = decodeURIComponent(encoded);
+  const done = () => { document.getElementById('copyMsg').textContent = msg; };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done){
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch(e) {}
+  ta.remove(); done();
+}
+
+renderList();
+const m = location.hash.match(/^#pet-(\d+)$/);
+if (m) openPet(+m[1]);
+if (typeof module !== 'undefined') module.exports = { MODEL, features, slowRisk, pets, riskPct, riskBand, shareText, fixesFor };
 </script></body></html>
