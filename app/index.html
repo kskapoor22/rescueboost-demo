@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RescueBoost — shelter fundraising for every pet</title>
+<meta name="description" content="RescueBoost helps shelters find the pets most at risk of slow adoption, fix their listings, and raise sponsorship for their care.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header id="topbar" class="topbar" hidden>
+  <a class="brand" href="#/dashboard" aria-label="RescueBoost home">
+    <span class="brand-mark" aria-hidden="true">🐾</span>
+    <span>Rescue<strong>Boost</strong></span>
+  </a>
+  <nav class="mainnav" aria-label="Main menu">
+    <a href="#/dashboard" data-nav="dashboard">Dashboard</a>
+    <a href="#/pets" data-nav="pets">Search Pets</a>
+    <a href="#/pets/new" data-nav="new">Add Pet</a>
+    <a href="#/donations" data-nav="donations">Donations</a>
+  </nav>
+  <div class="userbox">
+    <span id="modeBadge" class="mode-badge" title="Data mode"></span>
+    <span id="userLabel" class="user-label"></span>
+    <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
+  </div>
+</header>
+
+<main id="main" class="shell" tabindex="-1"></main>
+
+<footer class="footer">
+  <p>Risk model: logistic regression for slow adoption (90+ days or not adopted),
+  trained on 14,993 historical PetFinder.my listings, 5-fold cross-validated AUC 0.623.
+  The score is an association from historical data, not a cause and not a promise for
+  any individual pet — always vaccinate, deworm and sterilise on veterinary advice.
+  Sample pets are fictional demo data.</p>
+  <p id="footerMode"></p>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
