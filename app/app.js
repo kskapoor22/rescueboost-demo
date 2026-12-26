@@ -31,7 +31,8 @@ const LS = {
   session: "rescueboost.session.v1",
   pets: "rescueboost.pets.v1",
   donations: "rescueboost.donations.v1",
-  inquiries: "rescueboost.inquiries.v1"
+  inquiries: "rescueboost.inquiries.v1",
+  sb: "rescueboost.supabase.session.v1"
 };
 const DEMO_USER = { name: "Demo Shelter Staff", email: "shelter@rescueboost.demo", password: "demo1234" };
 
@@ -116,7 +117,7 @@ function lsSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; }
   catch (e) { toast("Storage is full in this browser — remove large photos/documents and try again."); return false; }
 }
-let state = { user: null, pets: [], donations: [], inquiries: [] };
+let state = { user: null, pets: [], donations: [], inquiries: [], backend: "local", shelterId: null, sb: null };
 function loadState() {
   state.pets = lsGet(LS.pets, null) || seedPets();
   state.donations = lsGet(LS.donations, []);
@@ -171,7 +172,144 @@ async function demoRegister(name, email, password) {
   return { name, email };
 }
 function setSession(user) { state.user = user; lsSet(LS.session, user); }
-function clearSession() { state.user = null; try { localStorage.removeItem(LS.session); } catch (e) {} }
+function clearSession() { state.user = null; state.sb = null; state.backend = "local"; state.shelterId = null; try { localStorage.removeItem(LS.session); localStorage.removeItem(LS.sb); } catch (e) {} }
+
+/* ---------------- Supabase Auth/REST adapter (free tier) -----------------
+ * Active only when config.js has URL + anon key AND a real (non-demo)
+ * account signs in. Any failure falls back to local demo data so the
+ * public demo never breaks. Browser can insert donations as 'pending'
+ * only (RLS); a server webhook marks them paid. No card data here. */
+function sbBase() { return String(CFG.supabaseUrl || "").replace(/\/$/, ""); }
+async function sbFetch(path, opts) {
+  opts = opts || {};
+  const headers = Object.assign({ apikey: CFG.supabaseAnonKey,
+    "Content-Type": "application/json" }, opts.headers || {});
+  headers.Authorization = "Bearer " + (state.sb && state.sb.access_token
+    ? state.sb.access_token : CFG.supabaseAnonKey);
+  const res = await fetch(sbBase() + path,
+    { method: opts.method || "GET", headers, body: opts.body });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch (e) {}
+  if (!res.ok) throw new Error((data && (data.message || data.msg || data.error_description)) ||
+    ("Supabase request failed (" + res.status + ")"));
+  return data;
+}
+function ageMonthsFromLabel(v) {
+  const t = String(v || "").toLowerCase();
+  if (t.includes("baby") || t.includes("kitten") || t.includes("puppy")) return 3;
+  if (t.includes("young")) return 12;
+  if (t.includes("senior")) return 96;
+  return 36;
+}
+function mapPetRow(r) {
+  const type = String(r.type || "dog").toLowerCase().includes("cat") ? "cat" : "dog";
+  const status = r.status === "adoptable" ? "available"
+    : ["available","sponsored","adopted","fostered"].includes(r.status) ? r.status : "available";
+  return { id: r.id, shelterId: r.shelter_id,
+    shelter: (r.shelters && r.shelters.name) || r.shelter_name || "Shelter",
+    name: r.name || "Unnamed", type, status,
+    age: r.age_months != null && +r.age_months > 0 ? +r.age_months : ageMonthsFromLabel(r.age),
+    photos: Math.max(+r.photo_count || 0,
+      Array.isArray(r.photos) ? r.photos.length : 0, r.primary_photo_url ? 1 : 0),
+    health: ["healthy","minor","serious"].includes(r.health) ? r.health : "healthy",
+    vaccinated: r.vaccinated || "unsure", dewormed: r.dewormed || "unsure",
+    sterilised: r.sterilised || "unsure",
+    cost: +r.monthly_cost || 150, raised: +r.raised_cached || 0,
+    story: r.story || r.description || "",
+    photoItems: r.primary_photo_url ? [{ name: "photo", dataUrl: r.primary_photo_url }] : [],
+    docItems: [], createdAt: r.created_at, updatedAt: r.updated_at };
+}
+function petToRow(p) {
+  return { shelter_id: p.shelterId || state.shelterId, name: p.name, type: p.type,
+    status: p.status, age_months: +p.age || 0, photo_count: +p.photos || 0,
+    health: p.health, vaccinated: p.vaccinated, dewormed: p.dewormed,
+    sterilised: p.sterilised, story: p.story, description: p.story,
+    monthly_cost: +p.cost || 0,
+    created_by: state.sb && state.sb.user ? state.sb.user.id : null };
+}
+async function ensureShelter() {
+  const uidSb = state.sb.user.id;
+  const mine = await sbFetch("/rest/v1/shelter_members?select=shelter_id,shelters(name)&user_id=eq." + uidSb);
+  if (mine && mine.length) { state.shelterId = mine[0].shelter_id; return mine[0]; }
+  const created = await sbFetch("/rest/v1/shelters", { method: "POST",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ name: state.user.name, contact_email: state.user.email, created_by: uidSb }) });
+  const shelter = created[0];
+  await sbFetch("/rest/v1/shelter_members", { method: "POST",
+    body: JSON.stringify({ shelter_id: shelter.id, user_id: uidSb, role: "owner" }) });
+  state.shelterId = shelter.id;
+  return { shelter_id: shelter.id, shelters: { name: shelter.name } };
+}
+async function loadRemote() {
+  await ensureShelter();
+  let rows;
+  try { rows = await sbFetch("/rest/v1/pets?select=*,shelters(name)&order=created_at.desc&limit=500"); }
+  catch (e) { rows = await sbFetch("/rest/v1/pets?select=*&order=created_at.desc&limit=500"); }
+  state.pets = (rows || []).map(mapPetRow);
+  try {
+    const dons = await sbFetch("/rest/v1/donations?select=*&order=created_at.desc&limit=200");
+    state.donations = (dons || []).map(d => ({ id: d.id, petId: d.pet_id,
+      petName: (findPet(d.pet_id) || {}).name || "Pet", shelter: state.user.name,
+      amount: +d.amount, donor: d.donor_name, email: d.donor_email,
+      method: d.provider, status: d.status, createdAt: d.created_at }));
+  } catch (e) { /* donations table may await migration */ }
+  try {
+    const inqs = await sbFetch("/rest/v1/adoption_inquiries?select=*&order=created_at.desc&limit=200");
+    state.inquiries = (inqs || []).map(i => ({ id: i.id, petId: i.pet_id,
+      petName: (findPet(i.pet_id) || {}).name || "Pet", name: i.name,
+      contact: i.contact, message: i.message, createdAt: i.created_at }));
+  } catch (e) { /* inquiries table may await migration */ }
+  state.backend = "supabase";
+  savePets(); saveDonations(); saveInquiries();
+}
+async function sbAuth(path, payload) {
+  const data = await sbFetch(path, { method: "POST", body: JSON.stringify(payload) });
+  if (!data || !data.access_token) {
+    throw new Error("Account created — please confirm your email, then log in.");
+  }
+  state.sb = data; lsSet(LS.sb, data);
+  const u = data.user || {};
+  const name = (u.user_metadata && u.user_metadata.display_name) || payload.display_name || u.email;
+  return { name, email: u.email };
+}
+async function sbLogin(email, password) {
+  return sbAuth("/auth/v1/token?grant_type=password", { email, password });
+}
+async function sbRegister(name, email, password) {
+  if (String(password || "").length < 6) throw new Error("Password must be at least 6 characters.");
+  return sbAuth("/auth/v1/signup",
+    { email, password, data: { display_name: name }, display_name: name });
+}
+async function restoreSbSession() {
+  if (!SUPABASE_CONFIGURED) return;
+  const saved = lsGet(LS.sb, null);
+  if (!saved || !saved.access_token) return;
+  state.sb = saved;
+  try {
+    const u = await sbFetch("/auth/v1/user");
+    state.user = { name: (u.user_metadata && u.user_metadata.display_name) || u.email, email: u.email };
+    state.sb.user = u;
+    await loadRemote();
+  } catch (e) {
+    state.sb = null; state.backend = "local";
+    try { localStorage.removeItem(LS.sb); } catch (err) {}
+  }
+}
+async function persistPetRemote(pet, isNew) {
+  if (state.backend !== "supabase") return pet;
+  if (!pet.shelterId) pet.shelterId = state.shelterId;
+  if (isNew) {
+    const rows = await sbFetch("/rest/v1/pets", { method: "POST",
+      headers: { Prefer: "return=representation" }, body: JSON.stringify(petToRow(pet)) });
+    return mapPetRow(rows[0]);
+  }
+  const rows = await sbFetch("/rest/v1/pets?id=eq." + encodeURIComponent(pet.id),
+    { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify(petToRow(pet)) });
+  if (!rows || !rows.length) throw new Error("Save was blocked — you can only edit your own shelter's pets.");
+  return mapPetRow(rows[0]);
+}
+
 
 /* ---------------- small helpers ----------------------------------------- */
 function esc(s) {
@@ -245,16 +383,16 @@ function render() {
   if (state.user) {
     document.getElementById("userLabel").textContent = state.user.name + " · " + state.user.email;
     const badge = document.getElementById("modeBadge");
-    badge.textContent = SUPABASE_CONFIGURED ? "Supabase configured" : "Demo data · this browser";
-    badge.classList.toggle("live", SUPABASE_CONFIGURED);
+    badge.textContent = state.backend === "supabase" ? "Supabase live" : "Demo data · this browser";
+    badge.classList.toggle("live", state.backend === "supabase");
     const navKey = parts[0] === "pets" && parts[1] === "new" ? "new"
       : parts[0] === "pets" ? "pets" : parts[0];
     document.querySelectorAll("[data-nav]").forEach(a =>
       a.classList.toggle("active", a.getAttribute("data-nav") === navKey));
   }
-  document.getElementById("footerMode").textContent = SUPABASE_CONFIGURED
-    ? "Supabase project configured in config.js — connect the store layer to go live (see README)."
-    : "Demo mode: accounts, pets, edits and donations are saved in this browser (localStorage) and survive logout/login here. Production uses Supabase — see schema.sql.";
+  document.getElementById("footerMode").textContent = state.backend === "supabase"
+    ? "Live mode: Supabase Auth + database (Row Level Security). Donations are recorded pending until a payment provider webhook confirms them."
+    : "Demo mode: accounts, pets, edits and donations are saved in this browser (localStorage) and survive logout/login here. Register a real shelter account to use the Supabase database.";
   if (isLogin || parts[0] === "login") return viewLogin(params);
   if (parts[0] === "dashboard") return viewDashboard();
   if (parts[0] === "donations") return viewDonations();
@@ -310,10 +448,22 @@ function viewLogin(params) {
     const email = document.getElementById("authEmail").value;
     const password = document.getElementById("authPassword").value;
     try {
-      const user = tab === "register"
-        ? await demoRegister(document.getElementById("authName").value, email, password)
-        : await demoLogin(email, password);
-      setSession(user);
+      const isDemo = String(email).trim().toLowerCase() === DEMO_USER.email;
+      let user;
+      if (SUPABASE_CONFIGURED && !isDemo) {
+        user = tab === "register"
+          ? await sbRegister(document.getElementById("authName").value.trim(), email.trim(), password)
+          : await sbLogin(email.trim(), password);
+        setSession(user);
+        try { await loadRemote(); }
+        catch (e2) { state.backend = "local";
+          toast("Signed in, but database not ready (" + e2.message + ") — showing demo data."); }
+      } else {
+        user = tab === "register"
+          ? await demoRegister(document.getElementById("authName").value, email, password)
+          : await demoLogin(email, password);
+        setSession(user);
+      }
       toast("Welcome, " + user.name + " 👋");
       navigate("#/dashboard");
     } catch (e) { err.textContent = e.message; err.hidden = false; }
@@ -568,10 +718,16 @@ function viewPetForm(existing) {
   const del = $("deletePet");
   if (del) del.addEventListener("click", () => {
     if (!confirm("Delete " + existing.name + "? This removes the listing and campaign.")) return;
-    state.pets = state.pets.filter(p => p.id !== existing.id);
-    savePets(); toast(existing.name + " deleted."); navigate("#/pets");
+    (async () => {
+      if (state.backend === "supabase") {
+        try { await sbFetch("/rest/v1/pets?id=eq." + encodeURIComponent(existing.id), { method: "DELETE" }); }
+        catch (e) { toast("Delete blocked: " + e.message); return; }
+      }
+      state.pets = state.pets.filter(p => p.id !== existing.id);
+      savePets(); toast(existing.name + " deleted."); navigate("#/pets");
+    })();
   });
-  document.getElementById("petForm").addEventListener("submit", ev => {
+  document.getElementById("petForm").addEventListener("submit", async ev => {
     ev.preventDefault();
     const data = collect();
     const err = $("formError");
@@ -585,17 +741,25 @@ function viewPetForm(existing) {
       err.scrollIntoView({ behavior: "smooth", block: "center" }); return;
     }
     const now = new Date().toISOString();
-    if (isNew) {
-      const pet = { id: uid("pet"), ...data, createdAt: now, updatedAt: now };
-      state.pets.unshift(pet);
-      if (!savePets()) return;
-      toast(pet.name + " added — " + riskPct(pet) + "% slow-adoption risk. Campaign is live.");
-      navigate("#/pets/" + encodeURIComponent(pet.id));
-    } else {
-      Object.assign(existing, data, { updatedAt: now });
-      if (!savePets()) return;
-      toast("Saved — " + existing.name + " is now " + riskPct(existing) + "% slow-adoption risk.");
-      navigate("#/pets/" + encodeURIComponent(existing.id));
+    try {
+      if (isNew) {
+        let pet = { id: uid("pet"), ...data, createdAt: now, updatedAt: now };
+        pet = await persistPetRemote(pet, true);
+        pet.photoItems = data.photoItems; pet.docItems = data.docItems;
+        state.pets.unshift(pet);
+        if (!savePets()) return;
+        toast(pet.name + " added — " + riskPct(pet) + "% slow-adoption risk. Campaign is live.");
+        navigate("#/pets/" + encodeURIComponent(pet.id));
+      } else {
+        const merged = Object.assign({}, existing, data, { updatedAt: now });
+        const saved = await persistPetRemote(merged, false);
+        Object.assign(existing, saved, { photoItems: data.photoItems, docItems: data.docItems });
+        if (!savePets()) return;
+        toast("Saved — " + existing.name + " is now " + riskPct(existing) + "% slow-adoption risk.");
+        navigate("#/pets/" + encodeURIComponent(existing.id));
+      }
+    } catch (e) {
+      err.textContent = "Could not save to database: " + e.message; err.hidden = false;
     }
   });
 }
@@ -681,6 +845,13 @@ function viewDetail(p) {
       createdAt: new Date().toISOString()
     });
     saveInquiries();
+    if (state.backend === "supabase" && p.shelterId) {
+      const last = state.inquiries[0];
+      sbFetch("/rest/v1/adoption_inquiries", { method: "POST", body: JSON.stringify({
+        pet_id: p.id, shelter_id: p.shelterId, name: last.name,
+        contact: last.contact, message: last.message }) })
+        .catch(e => toast("Inquiry saved locally; database: " + e.message));
+    }
     toast("Inquiry saved — the shelter can follow up with you.");
     ev.target.reset();
   });
@@ -769,15 +940,27 @@ function viewSponsor(p) {
     btn.disabled = true; btn.textContent = "Opening simulated provider checkout…";
     // Simulated provider round-trip. Production: redirect to the provider's
     // hosted checkout, then confirm via signed webhook + idempotency key.
-    setTimeout(() => {
+    setTimeout(async () => {
+      let remoteStatus = "paid (simulated)";
+      if (state.backend === "supabase" && p.shelterId) {
+        try {
+          await sbFetch("/rest/v1/donations", { method: "POST", body: JSON.stringify({
+            pet_id: p.id, shelter_id: p.shelterId, donor_name: donor,
+            donor_email: email, amount: amt, currency: "MYR", provider: method,
+            status: "pending", idempotency_key: uid("idem") }) });
+          remoteStatus = "pending provider confirmation";
+        } catch (e) { remoteStatus = "local only — database: " + e.message; }
+      }
       const donation = {
         id: uid("don"), petId: p.id, petName: p.name, shelter: p.shelter,
-        amount: amt, donor, email, method, status: "paid (simulated)",
+        amount: amt, donor, email, method, status: remoteStatus,
         idempotencyKey: uid("idem"), createdAt: new Date().toISOString()
       };
       state.donations.unshift(donation);
-      p.raised = (+p.raised || 0) + amt;
-      if (p.status === "available" && p.raised >= p.cost) p.status = "sponsored";
+      if (state.backend !== "supabase") {
+        p.raised = (+p.raised || 0) + amt;
+        if (p.status === "available" && p.raised >= p.cost) p.status = "sponsored";
+      }
       p.updatedAt = new Date().toISOString();
       saveDonations(); savePets();
       const receipt = document.getElementById("receiptCard");
@@ -837,7 +1020,8 @@ if (typeof document !== "undefined") {
   });
   if (!location.hash) location.hash = state.user ? "#/dashboard" : "#/login";
   render();
+  restoreSbSession().then(() => { if (state.backend === "supabase") render(); });
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { MODEL, features, slowRisk, riskPct, riskBand, fixesFor, seedPets };
+  module.exports = { MODEL, features, slowRisk, riskPct, riskBand, fixesFor, seedPets, mapPetRow, petToRow, ageMonthsFromLabel };
 }
