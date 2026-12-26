@@ -849,7 +849,7 @@ function viewDetail(p) {
       const last = state.inquiries[0];
       sbFetch("/rest/v1/adoption_inquiries", { method: "POST", body: JSON.stringify({
         pet_id: p.id, shelter_id: p.shelterId, name: last.name,
-        contact: last.contact, message: last.message }) })
+        contact: last.contact, email: last.contact, message: last.message, status: "new" }) })
         .catch(e => toast("Inquiry saved locally; database: " + e.message));
     }
     toast("Inquiry saved — the shelter can follow up with you.");
@@ -946,7 +946,7 @@ function viewSponsor(p) {
         try {
           await sbFetch("/rest/v1/donations", { method: "POST", body: JSON.stringify({
             pet_id: p.id, shelter_id: p.shelterId, donor_name: donor,
-            donor_email: email, amount: amt, currency: "MYR", provider: method,
+            donor_email: email, amount: amt, amount_cents: Math.round(amt*100), currency: "MYR", provider: method,
             status: "pending", idempotency_key: uid("idem") }) });
           remoteStatus = "pending provider confirmation";
         } catch (e) { remoteStatus = "local only — database: " + e.message; }
